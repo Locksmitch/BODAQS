@@ -40,6 +40,7 @@ int runBdqV2WriterTests();
 
 // Defined in test_rates.cpp
 int runRateTests();
+int runConfigLineTests();
 int runBoardProfileTests();
 int runAdcReadyWaitTests();
 int runStringPotWrapTests();
@@ -332,6 +333,9 @@ int main() {
     printf("\nRunning I2C transfer priority tests...\n\n");
     tests_failed += runI2CTransferPriorityTests();
     tests_failed += runI2CStartupTests();
+
+    printf("\nRunning config line tests...\n\n");
+    tests_failed += runConfigLineTests();
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
     return tests_failed > 0 ? 1 : 0;

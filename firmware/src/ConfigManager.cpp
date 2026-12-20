@@ -1,4 +1,5 @@
 #include "ConfigManager.h"
+#include "ConfigLine.h"
 #include "SensorParams.h"
 #include "SensorTypes.h"
 #include "Rates.h"
@@ -707,9 +708,8 @@ void ConfigManager::setWifiMode(WiFiMode mode, bool persist) {
 }
 
 bool ConfigManager::parseLine(char* line, LoggerConfig& cfg) {
-  // strip comments (# ...)
-  char* hash = strchr(line, '#');
-  if (hash) *hash = '\0';
+  // strip comments: '#' at line start or after a space/tab (see ConfigLine.h)
+  stripConfigComment(line);
   trimInPlace(line);
   if (!*line) return true; // blank/comment
 
