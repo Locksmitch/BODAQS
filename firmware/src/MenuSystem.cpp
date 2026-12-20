@@ -162,7 +162,7 @@ namespace {
   // Sensor setup = the sensor's own numbers (range end stops, pot length).
   // Bike setup   = numbers about the bike (travel or stroke, zero position).
   enum class RowAct : uint8_t { None, Zero, Range, PotLength, Travel, Orientation };
-  static RowAct   s_rowAct[3];
+  static RowAct   s_rowAct[4];
   static uint8_t  s_rowActCount = 0;
   static bool     s_calFromBike = false;            // detail screen opened from Bike setup
   static uint8_t  s_bikeSel = 0;
@@ -611,6 +611,20 @@ namespace {
   }
 
   // ---- Sensor setup / Bike setup helpers ----
+  // The menu counts sensors by their position in the config file. SensorManager
+  // leaves out sensors that failed to start, so its own numbering can differ:
+  // find the running sensor by name instead.
+  static Sensor* liveSensor_(uint8_t cfgIdx) {
+    SensorSpec sp;
+    if (!ConfigManager::getSensorSpec(cfgIdx, sp)) return nullptr;
+    const uint8_t n = SensorManager::count();
+    for (uint8_t i = 0; i < n; ++i) {
+      Sensor* s = SensorManager::at(i);
+      if (s && s->name() && strcmp(s->name(), sp.name) == 0) return s;
+    }
+    return nullptr;
+  }
+
   static bool isSuspensionSensor_(Sensor* s) {
     SensorColumnDescriptor d;
     if (!s || !s->describeColumn(0, d)) return false;
@@ -624,7 +638,9 @@ namespace {
     return String(d.end);
   }
 
-  static bool sensorSupportsPotLength_(uint8_t idx) {
+  // Pots and string pots measure in mm. Angle sensors do not, so they get no
+  // pot length and no Travel/Stroke screen (installed_range is in their units).
+  static bool sensorIsLinearType_(uint8_t idx) {
     SensorSpec sp;
     if (!ConfigManager::getSensorSpec(idx, sp)) return false;
     return sp.type == SensorType::AnalogPot ||
@@ -643,15 +659,24 @@ namespace {
   // Which rows a sensor offers: Sensor setup (bike == false) or Bike setup.
   static void buildRowActions_(uint8_t idx, bool bike) {
     s_rowActCount = 0;
-    Sensor* s = SensorManager::at(idx);
+    Sensor* s = liveSensor_(idx);
     if (!s) return;
     const CalModeMask mask = s->allowedCalMask();
     if (bike) {
-      if (isSuspensionSensor_(s))  s_rowAct[s_rowActCount++] = RowAct::Travel;
+      if (isSuspensionSensor_(s) && sensorIsLinearType_(idx)) s_rowAct[s_rowActCount++] = RowAct::Travel;
       if (mask & CAL_ZERO)         s_rowAct[s_rowActCount++] = RowAct::Zero;
     } else {
+      // A sensor that is not a suspension sensor never appears in Bike setup,
+      // so its zero stays reachable here (as in the old Calibration menu).
+      if ((mask & CAL_ZERO) && !isSuspensionSensor_(s)) s_rowAct[s_rowActCount++] = RowAct::Zero;
       if (mask & CAL_RANGE)        s_rowAct[s_rowActCount++] = RowAct::Range;
-      if (sensorSupportsPotLength_(idx)) s_rowAct[s_rowActCount++] = RowAct::PotLength;
+      // Only offer Pot length when its saved value fits the picker (20..400 mm,
+      // or not set). A string pot of 600 mm, or the "1 = normalised" setting,
+      // is left alone so this screen cannot overwrite it.
+      const float savedLen = savedParamFloat_(idx, "sensor_full_travel_mm");
+      const bool lenFits = (savedLen == 0.0f) ||
+                           (savedLen >= MenuNumber::kPotLengthMinMm && savedLen <= MenuNumber::kPotLengthMaxMm);
+      if (sensorIsLinearType_(idx) && lenFits) s_rowAct[s_rowActCount++] = RowAct::PotLength;
       if (s->supportsImuOrientationCalibration()) s_rowAct[s_rowActCount++] = RowAct::Orientation;
     }
   }
@@ -669,7 +694,7 @@ namespace {
         return String("Pot length: ") + buf;
       }
       case RowAct::Travel: {
-        const bool rear = sensorEnd_(SensorManager::at(idx)).equalsIgnoreCase("rear");
+        const bool rear = sensorEnd_(liveSensor_(idx)).equalsIgnoreCase("rear");
         const float mm = savedParamFloat_(idx, "installed_range");
         if (!(mm > 0.0f)) return rear ? "Stroke: not set" : "Travel: not set";
         MenuNumber::formatMm(buf, sizeof(buf), mm, rear);
@@ -684,7 +709,7 @@ namespace {
     s_bikeCount = 0;
     const uint8_t n = ConfigManager::sensorCount();
     for (uint8_t i = 0; i < n && s_bikeCount < MAX_SENSORS; ++i) {
-      if (isSuspensionSensor_(SensorManager::at(i))) s_bikeList[s_bikeCount++] = i;
+      if (isSuspensionSensor_(liveSensor_(i))) s_bikeList[s_bikeCount++] = i;
     }
     if (s_bikeCount == 0) { s_bikeSel = 0; s_bikeTop = 0; }
     else if (s_bikeSel >= s_bikeCount) s_bikeSel = (uint8_t)(s_bikeCount - 1);
@@ -699,7 +724,7 @@ namespace {
   static String bikeSensorLabel_(uint8_t idx) {
     SensorSpec sp;
     String name = ConfigManager::getSensorSpec(idx, sp) ? String(sp.name) : String("?");
-    const String end = sensorEnd_(SensorManager::at(idx));
+    const String end = sensorEnd_(liveSensor_(idx));
     if (end.equalsIgnoreCase("front")) return String("Front: ") + name;
     if (end.equalsIgnoreCase("rear"))  return String("Rear: ") + name;
     return name;
@@ -732,7 +757,7 @@ namespace {
   }
 
   static void enterTravelEntry_() {
-    Sensor* s = SensorManager::at(s_calSel);
+    Sensor* s = liveSensor_(s_calSel);
     s_numRear   = sensorEnd_(s).equalsIgnoreCase("rear");
     s_numKind   = NumKind::Travel;
     s_numSensor = s_calSel;
@@ -759,7 +784,7 @@ namespace {
     }
     // Apply to the running sensor so it takes effect without a restart.
     SensorSpec sp;
-    Sensor* live = SensorManager::at(s_numSensor);
+    Sensor* live = liveSensor_(s_numSensor);
     if (live && ConfigManager::getSensorSpec(s_numSensor, sp)) (void)live->reconfigureFromSpec(sp);
 
     UI::toastModal("Saved", 1500, 1);
@@ -819,7 +844,7 @@ namespace {
     if ((long)(s_deferUiUntilMs - millis()) > 0) return;  // toast visible, skip repaint
     UI::clear(UI::TARGET_OLED);
     const bool pot = (s_numKind == NumKind::PotLength);
-    Sensor* s = SensorManager::at(s_numSensor);
+    Sensor* s = liveSensor_(s_numSensor);
     String title;
     if (pot) {
       SensorSpec sp;
@@ -893,7 +918,7 @@ namespace {
 
     const uint8_t idx = s_calSel;
     SensorSpec sp; (void)ConfigManager::getSensorSpec(idx, sp);
-    Sensor* s = SensorManager::at(idx);
+    Sensor* s = liveSensor_(idx);
     if (!s) { UI::oledText(0, 0, "No sensor"); DisplayManager::present(); return; }
 
     String title;
@@ -914,7 +939,7 @@ namespace {
     }
     UI::oledText(0, 0, clip21_(title));
 
-    String rows[3];
+    String rows[4];
     uint8_t rowCount = 0;
 
     switch (s_calUiPhase) {
@@ -1373,7 +1398,7 @@ namespace {
   static void tickActiveRangeCalibration_() {
     if (s_state != State::CalibDetail || s_calUiPhase != CalUiPhase::RangeActive) return;
 
-    Sensor* s = SensorManager::at(s_calSel);
+    Sensor* s = liveSensor_(s_calSel);
     if (!s || !s->hasRawCounts()) return;
 
     const unsigned long now = millis();
@@ -1439,7 +1464,7 @@ namespace {
         return true;
 
       case State::CalibDetail: {
-        Sensor* s = SensorManager::at(s_calSel);
+        Sensor* s = liveSensor_(s_calSel);
         if (!s) {
           s_state = State::CalibSensors;
           s_calUiPhase = CalUiPhase::Idle;
@@ -1563,7 +1588,6 @@ namespace {
             if (s_calOptSel == 0) {
               const int32_t avg = sampleAverageCounts(s, 100);
               s->updateCalibration(avg);
-              s_zeroCapturedCounts = avg;
               showCalibrationCaptureToast_("Move captured", avg);
               deferUiFor(2000);
               s_calUiPhase = CalUiPhase::ZeroCaptured;
@@ -2362,7 +2386,7 @@ void MenuSystem::onNav(Dir d, ButtonEvent ev) {
     }
 
     case State::CalibDetail: {
-      Sensor* s = SensorManager::at(s_calSel);
+      Sensor* s = liveSensor_(s_calSel);
       if (!s) { s_state = State::CalibSensors; s_calUiPhase = CalUiPhase::Idle; drawCalibSensors_(); return; }
 
       // Navigation across rows depends on the active calibration workflow.
