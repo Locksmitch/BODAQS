@@ -103,7 +103,11 @@ namespace UI {
   constexpr int TARGET_SERIAL = 0, LVL_INFO = 0;
   void println(const char*, const char*, int, int) {}
 }
-namespace UploadModeManager { bool isActive() { return upload; } }
+namespace UploadModeManager {
+  bool isActive() { return upload; }
+  // Recording wins over a file transfer: start() clears the transfer lock.
+  void exit(bool) { upload = false; events.push_back("upload_cleared"); }
+}
 namespace PowerManager { bool canStartLogging() { return powerOk; } }
 bool StorageManager_readyForLogging() { return storageOk; }
 const char* StorageManager_lastStatus() { return "test"; }
@@ -251,7 +255,10 @@ int main() {
   check(!gesture.update(true,true,false)); check(!gesture.update(false,false,false)); check(!gesture.update(true,false,true)); // menu closes
   check(!gesture.update(true,true,false)); check(!gesture.update(false,false,true)); // prompt resolved
   reset(); add(T::BMI270ImuI2C,"a",1,104); add(T::BMI270ImuI2C,"b",1,105);
-  upload = true; check(!LoggingManager::start() && !has("save"));
+  // Changed on purpose (owner's decision, change 4): an active file-transfer lock no longer
+  // refuses a recording. start() clears the lock and carries on to the later checks.
+  upload = true; powerOk = false; check(!LoggingManager::start() && !has("save") && has("upload_cleared") && !upload);
+  powerOk = true;
   upload = false; powerOk = false; check(!LoggingManager::start() && !has("save"));
   powerOk = true; storageOk = false; check(!LoggingManager::start() && !has("save"));
   storageOk = true; openOk = false; check(!LoggingManager::start()); check(has("wifi_resume") && !s_running);

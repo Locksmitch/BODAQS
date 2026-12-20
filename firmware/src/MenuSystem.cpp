@@ -14,7 +14,6 @@
 #include "CalCapture.h"
 #include "ButtonActions.h"
 #include "WiFiManager.h"
-#include "UploadModeManager.h"
 #include "UploadSessionScanner.h"
 #include "FirmwareInfo.h"
 #include "StorageManager.h"
@@ -41,7 +40,6 @@ static const char* stateName(MenuSystem::State s) {
     case MenuSystem::State::RatePicker:  return "RatePicker";
     case MenuSystem::State::LogFormatPicker: return "LogFormatPicker";
     case MenuSystem::State::WiFiModePicker: return "WiFiModePicker";
-    case MenuSystem::State::UploadStatus: return "UploadStatus";
     case MenuSystem::State::CalibSensors:return "CalibSensors";
     case MenuSystem::State::CalibDetail: return "CalibDetail";
     case MenuSystem::State::SagHelper:   return "SagHelper";
@@ -75,7 +73,6 @@ namespace {
 
   enum class MainItem : uint8_t {
     WebServerToggle = 0,
-    UploadMode,
     SensorsToggle,
     SampleRate,
     Calibration,
@@ -87,7 +84,7 @@ namespace {
   static bool showSleep_() {
     return board::gBoard && board::gBoard->supports_user_sleep;
   }
-  static inline uint8_t mainItemCount_() { return showSleep_() ? 9 : 8; }
+  static inline uint8_t mainItemCount_() { return showSleep_() ? 8 : 7; }
   static MainItem mainItemAt_(uint8_t index) {
     if (!showSleep_() && index >= static_cast<uint8_t>(MainItem::Sleep)) ++index;
     return static_cast<MainItem>(index);
@@ -201,8 +198,6 @@ namespace {
   static void drawWiFiModePicker_();
   static void enterWiFiModePicker_();
   static void applyWiFiMode_();
-  static void drawUploadStatus_();
-  static void toggleUploadModeFromMenu_();
   static void redraw_();
   static void drawCalibSensors_();
   static void drawCalibDetail_();
@@ -241,8 +236,6 @@ namespace {
         bool on = WebServerManager::isRunning();
         return String("WiFi: ") + (on ? "ON" : "OFF");
       }
-      case MainItem::UploadMode:
-        return String("Upload: ") + (UploadModeManager::isActive() ? "ON" : "OFF");
       case MainItem::SensorsToggle:
         return "Mute sensors";
       case MainItem::SampleRate: {
@@ -426,14 +419,6 @@ namespace {
         WiFiManager::enable();
         WiFiManager::connectNow();
         WiFiManager::noteUserActivity();
-        break;
-      }
-
-      case MainItem::UploadMode: {
-        s_swallowEnterRelease = true;
-        guardEnterRight();
-        s_state = State::UploadStatus;
-        drawUploadStatus_();
         break;
       }
 
@@ -966,56 +951,6 @@ namespace {
     DisplayManager::present();
   }
 
-  static void drawUploadStatus_() {
-    if ((long)(s_deferUiUntilMs - millis()) > 0) return;
-
-    UploadSessionScanner::ScanSummary summary = {};
-    (void)UploadSessionScanner::scan("/", nullptr, 0, &summary);
-
-    const WiFiStatus st = WiFiManager::status();
-    const bool uploadMode = UploadModeManager::isActive();
-
-    UI::clear(UI::TARGET_OLED);
-    UI::oledText(0, 0, "Upload mode");
-    UI::oledText(0, 12, String("State: ") + (uploadMode ? "ON" : "OFF"));
-
-    String network = st.networkUp ? st.ssid : String("off");
-    if (!network.length()) network = ConfigManager::wifiModeLabel(st.mode);
-    UI::oledText(0, 22, truncateForOled_(String("WiFi: ") + network, 21));
-    UI::oledText(0, 32, truncateForOled_(String("IP: ") + (st.networkUp ? st.ip : String("-")), 21));
-
-    String sessions = String("Sessions: ") + summary.completeCount;
-    if (summary.incompleteCount) {
-      sessions += String(" +") + summary.incompleteCount;
-    }
-    UI::oledText(0, 42, truncateForOled_(sessions, 21));
-
-    if (LoggingManager::isRunning() && !uploadMode) {
-      UI::oledText(0, 54, "Stop log first");
-    } else {
-      UI::oledText(0, 54, "Enter toggle");
-    }
-    DisplayManager::present();
-  }
-
-  static void toggleUploadModeFromMenu_() {
-    if (UploadModeManager::isActive()) {
-      UploadModeManager::exit();
-      deferUiFor(1200);
-      drawUploadStatus_();
-      return;
-    }
-
-    if (!UploadModeManager::enter()) {
-      deferUiFor(1500);
-      drawUploadStatus_();
-      return;
-    }
-
-    deferUiFor(1500);
-    drawUploadStatus_();
-  }
-
   static void redraw_() {
     switch (s_state) {
       case State::Main:         drawMain_();         break;
@@ -1024,7 +959,6 @@ namespace {
       case State::RatePicker:   drawRatePicker_();   break;
       case State::LogFormatPicker: drawLogFormatPicker_(); break;
       case State::WiFiModePicker: drawWiFiModePicker_(); break;
-      case State::UploadStatus: drawUploadStatus_(); break;
       case State::CalibSensors: drawCalibSensors_(); break;
       case State::CalibDetail:  drawCalibDetail_();  break;
       case State::SagHelper:    drawSagHelper_();    break;
@@ -1073,10 +1007,6 @@ namespace {
 
       case State::WiFiModePicker:
         applyWiFiMode_();
-        return true;
-
-      case State::UploadStatus:
-        toggleUploadModeFromMenu_();
         return true;
 
       case State::CalibSensors:
@@ -1903,19 +1833,6 @@ void MenuSystem::onNav(Dir d, ButtonEvent ev) {
         }
       }
       if ((d == Dir::Enter || d == Dir::Right) && ev == BUTTON_PRESSED) {
-        if (activateCurrentSelection_()) return;
-      }
-      break;
-    }
-
-    case State::UploadStatus: {
-      if (d == Dir::Left && (ev == BUTTON_PRESSED || ev == BUTTON_RELEASED)) {
-        s_state = State::Main;
-        drawMain_();
-        return;
-      }
-
-      if ((d == Dir::Enter || d == Dir::Right) && ev == BUTTON_PRESSED && millis() >= s_enterGuardUntilMs) {
         if (activateCurrentSelection_()) return;
       }
       break;

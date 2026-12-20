@@ -348,10 +348,11 @@ bool LoggingManager::start() {
   const uint32_t startT0 = millis();
 
   if (UploadModeManager::isActive()) {
-    UI::toast("Upload mode", 1500, 2);
-    UI::status("Upload mode");
-    LOGGING_LOGW("start refused: upload mode active\n");
-    return false;
+    // Recording wins over a file transfer. Requests are served one at a time on
+    // this thread, so a transfer already being sent has finished; later
+    // transfer requests are refused while logging (the importer retries).
+    LOGGING_LOGI("transfer lock cleared: recording starts\n");
+    UploadModeManager::exit(true);
   }
 
   if (!PowerManager::canStartLogging()) {

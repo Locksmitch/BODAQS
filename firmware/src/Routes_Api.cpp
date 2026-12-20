@@ -53,9 +53,11 @@ static void sendError_(WebServer& srv, int statusCode, const char* error, const 
   sendJson_(srv, statusCode, doc);
 }
 
-static bool requireUploadMode_(WebServer& srv) {
-  if (UploadModeManager::isActive()) return true;
-  sendError_(srv, 409, "upload_mode_required", "Upload mode is required for this endpoint.");
+// Every file-transfer request calls this first. It sets (or keeps alive) the
+// automatic transfer lock, and refuses while a recording is running.
+static bool beginTransferRequest_(WebServer& srv) {
+  if (UploadModeManager::noteTransfer()) return true;
+  sendError_(srv, 409, "logging_active", "File transfer is not available while logging is active.");
   return false;
 }
 
@@ -168,7 +170,7 @@ static void handleStatus_(WebServer& srv) {
 }
 
 static void handleSessions_(WebServer& srv) {
-  if (!requireUploadMode_(srv)) return;
+  if (!beginTransferRequest_(srv)) return;
 
   if (SD_MMC.cardType() == CARD_NONE) {
     sendError_(srv, 503, "storage_unavailable", "SD storage is not available.");
@@ -210,7 +212,7 @@ static void handleSessions_(WebServer& srv) {
 }
 
 static void handleArchive_(WebServer& srv) {
-  if (!requireUploadMode_(srv)) return;
+  if (!beginTransferRequest_(srv)) return;
 
   if (!srv.hasArg("id") || srv.arg("id").length() == 0) {
     sendError_(srv, 400, "missing_session_id", "Missing required query argument: id.");
@@ -238,7 +240,7 @@ static void handleArchive_(WebServer& srv) {
 }
 
 static void handleData_(WebServer& srv) {
-  if (!requireUploadMode_(srv)) return;
+  if (!beginTransferRequest_(srv)) return;
 
   if (!srv.hasArg("id") || srv.arg("id").length() == 0) {
     sendError_(srv, 400, "missing_session_id", "Missing required query argument: id.");
@@ -282,7 +284,7 @@ static bool readJsonBody_(WebServer& srv, JsonDocument& doc) {
 }
 
 static void handleAck_(WebServer& srv) {
-  if (!requireUploadMode_(srv)) return;
+  if (!beginTransferRequest_(srv)) return;
   if (SD_MMC.cardType() == CARD_NONE) {
     sendError_(srv, 503, "storage_unavailable", "SD storage is not available.");
     return;
@@ -361,7 +363,7 @@ static void addCleanupResult_(JsonDocument& doc, const UploadSessionCleanup::Cle
 }
 
 static void handleDelete_(WebServer& srv) {
-  if (!requireUploadMode_(srv)) return;
+  if (!beginTransferRequest_(srv)) return;
   if (SD_MMC.cardType() == CARD_NONE) {
     sendError_(srv, 503, "storage_unavailable", "SD storage is not available.");
     return;
@@ -419,7 +421,7 @@ static bool configEditLocked_() {
 
 static bool rejectConfigEditLocked_(WebServer& srv) {
   if (!configEditLocked_()) return false;
-  sendError_(srv, 423, "config_locked", "Configuration is locked while logging or upload mode is active.");
+  sendError_(srv, 423, "config_locked", "Configuration is locked while logging or a file transfer is in progress.");
   return true;
 }
 
@@ -931,7 +933,7 @@ void registerApiRoutes(WebServer& srv) {
   S->on("/api/v1/upload-mode/enter", HTTP_POST, [S]() {
     noteHttpActivity_();
     if (!UploadModeManager::enter()) {
-      sendError_(*S, 409, "logging_active", "Cannot enter upload mode while logging is active.");
+      sendError_(*S, 409, "logging_active", "File transfer is not available while logging is active.");
       return;
     }
     sendUploadModeState_(*S);
