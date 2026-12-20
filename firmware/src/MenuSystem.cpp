@@ -42,7 +42,7 @@ static const char* stateName(MenuSystem::State s) {
     case MenuSystem::State::RatePicker:  return "RatePicker";
     case MenuSystem::State::LogFormatPicker: return "LogFormatPicker";
     case MenuSystem::State::WiFiModePicker: return "WiFiModePicker";
-    case MenuSystem::State::UploadStatus: return "UploadStatus";
+    case MenuSystem::State::WifiMenu: return "WifiMenu";
     case MenuSystem::State::CalibSensors:return "CalibSensors";
     case MenuSystem::State::CalibDetail: return "CalibDetail";
     case MenuSystem::State::BikeSensors: return "BikeSensors";
@@ -78,8 +78,7 @@ namespace {
   const LoggerConfig* s_cfg = nullptr;
 
   enum class MainItem : uint8_t {
-    WebServerToggle = 0,
-    UploadMode,
+    WifiTransfer = 0,   // shown as "WiFi & transfer": Wi-Fi on/off, mode, upload mode, status
     SensorsToggle,
     SampleRate,
     Calibration,   // shown as "Sensor setup"
@@ -92,7 +91,7 @@ namespace {
   static bool showSleep_() {
     return board::gBoard && board::gBoard->supports_user_sleep;
   }
-  static inline uint8_t mainItemCount_() { return showSleep_() ? 10 : 9; }
+  static inline uint8_t mainItemCount_() { return showSleep_() ? 9 : 8; }
   static MainItem mainItemAt_(uint8_t index) {
     if (!showSleep_() && index >= static_cast<uint8_t>(MainItem::Sleep)) ++index;
     return static_cast<MainItem>(index);
@@ -122,13 +121,12 @@ namespace {
   }
 
   enum class SettingsItem : uint8_t {
-    WiFiMode = 0,
-    LogFormat,
+    LogFormat = 0,
     ResetTime,
     Health,
     About
   };
-  static inline uint8_t settingsItemCount_() { return 5; }
+  static inline uint8_t settingsItemCount_() { return 4; }
 
   static State   s_state       = State::Inactive;
   static uint8_t s_mainSel     = 0;
@@ -230,7 +228,9 @@ namespace {
   static void drawWiFiModePicker_();
   static void enterWiFiModePicker_();
   static void applyWiFiMode_();
-  static void drawUploadStatus_();
+  static void drawWifiMenu_();
+  static void toggleWifiFromMenu_();
+  static uint8_t s_wifiSel = 0;   // WiFi & transfer menu: 0 WiFi, 1 Mode, 2 Upload mode
   static void toggleUploadModeFromMenu_();
   static void redraw_();
   static void drawCalibSensors_();
@@ -269,15 +269,8 @@ namespace {
 
   static String mainItemLabel_(MainItem mi) {
     switch (mi) {
-      case MainItem::WebServerToggle: {
-        if (s_wsPending) {
-          return "WiFi: STARTING";
-        }
-        bool on = WebServerManager::isRunning();
-        return String("WiFi: ") + (on ? "ON" : "OFF");
-      }
-      case MainItem::UploadMode:
-        return String("Upload: ") + (UploadModeManager::isActive() ? "ON" : "OFF");
+      case MainItem::WifiTransfer:
+        return "WiFi & transfer";
       case MainItem::SensorsToggle:
         return "Mute sensors";
       case MainItem::SampleRate: {
@@ -303,9 +296,6 @@ namespace {
 
   static String settingsItemLabel_(SettingsItem item) {
     switch (item) {
-      case SettingsItem::WiFiMode:
-        return String("WiFi mode: ") +
-               (ConfigManager::get().wifiMode == WiFiMode::AccessPoint ? "AP" : "STA");
       case SettingsItem::LogFormat:
         return "Log format";
       case SettingsItem::ResetTime:
@@ -375,13 +365,6 @@ namespace {
 
   static void openSettingsSelection_() {
     switch (static_cast<SettingsItem>(s_settingsSel)) {
-      case SettingsItem::WiFiMode: {
-        s_swallowEnterRelease = true;
-        guardEnterRight();
-        enterWiFiModePicker_();
-        break;
-      }
-
       case SettingsItem::LogFormat: {
         s_swallowEnterRelease = true;
         guardEnterRight();
@@ -435,42 +418,12 @@ namespace {
   static void openMainSelection_() {
     switch (mainItemAt_(s_mainSel)) {
 
-      case MainItem::WebServerToggle: {
+      case MainItem::WifiTransfer: {
         s_swallowEnterRelease = true;
         guardEnterRight();
-
-        if (WebServerManager::isRunning()) {
-          WebServerManager::stop();
-          WiFiManager::disable();   // optional: if you want Wi-Fi off when server off
-          s_wsPending = false;      // cancel any pending start
-          drawMain_();
-          break;
-        }
-
-        if (!WebServerManager::canStart()) {
-          UI::toastModal("Busy/logging", 1200, 1);
-          deferUiFor(1200);
-          drawMain_();
-          break;
-        }
-
-        s_wsPending    = true;
-        s_wsDeadlineMs = millis() + 20000;   // 20s budget max
-        drawMain_();
-
-        // Kick Wi-Fi once and let the loop finish the start later.
-        // Draw first so "CONNECTING" is visible before the blocking scan starts.
-        WiFiManager::enable();
-        WiFiManager::connectNow();
-        WiFiManager::noteUserActivity();
-        break;
-      }
-
-      case MainItem::UploadMode: {
-        s_swallowEnterRelease = true;
-        guardEnterRight();
-        s_state = State::UploadStatus;
-        drawUploadStatus_();
+        s_wifiSel = 0;
+        s_state = State::WifiMenu;
+        drawWifiMenu_();
         break;
       }
 
@@ -1324,54 +1277,90 @@ namespace {
     DisplayManager::present();
   }
 
-  static void drawUploadStatus_() {
+  static void drawWifiMenu_() {
     if ((long)(s_deferUiUntilMs - millis()) > 0) return;
+    drawHeader_("WiFi & transfer");
 
-    UploadSessionScanner::ScanSummary summary = {};
-    (void)UploadSessionScanner::scan("/", nullptr, 0, &summary);
-
+    const bool serverOn = WebServerManager::isRunning();
     const WiFiStatus st = WiFiManager::status();
-    const bool uploadMode = UploadModeManager::isActive();
 
-    UI::clear(UI::TARGET_OLED);
-    UI::oledText(0, 0, "Upload mode");
-    UI::oledText(0, 12, String("State: ") + (uploadMode ? "ON" : "OFF"));
-
-    String network = st.networkUp ? st.ssid : String("off");
-    if (!network.length()) network = ConfigManager::wifiModeLabel(st.mode);
-    UI::oledText(0, 22, truncateForOled_(String("WiFi: ") + network, 21));
-    UI::oledText(0, 32, truncateForOled_(String("IP: ") + (st.networkUp ? st.ip : String("-")), 21));
-
-    String sessions = String("Sessions: ") + summary.completeCount;
-    if (summary.incompleteCount) {
-      sessions += String(" +") + summary.incompleteCount;
+    String rows[3];
+    rows[0] = String("WiFi: ") + (s_wsPending ? "STARTING" : (serverOn ? "ON" : "OFF"));
+    rows[1] = String("Mode: ") + ConfigManager::wifiModeLabel(ConfigManager::get().wifiMode);
+    rows[2] = String("Upload mode: ") + (UploadModeManager::isActive() ? "ON" : "OFF");
+    for (uint8_t i = 0; i < 3; ++i) {
+      String line = (i == s_wifiSel) ? "> " : "  ";
+      line += rows[i];
+      UI::oledText(0, 12 + i * 10, truncateForOled_(line, 21));
     }
-    UI::oledText(0, 42, truncateForOled_(sessions, 21));
 
-    if (LoggingManager::isRunning() && !uploadMode) {
-      UI::oledText(0, 54, "Stop log first");
+    String l1, l2;
+    if (st.networkUp) {
+      String name = st.ssid.length() ? st.ssid : String(ConfigManager::wifiModeLabel(st.mode));
+      l1 = String("SSID ") + name;
+      l2 = String("IP ") + (st.ip.length() ? st.ip : String("-"));
+    } else if (s_wsPending || st.enabled) {
+      l1 = "Connecting...";
+      l2 = "IP -";
     } else {
-      UI::oledText(0, 54, "Enter toggle");
+      l1 = "Not connected";
+      l2 = "IP -";
     }
+    UI::oledText(0, 42, truncateForOled_(l1, 21));
+    UI::oledText(0, 52, truncateForOled_(l2, 21));
     DisplayManager::present();
+  }
+
+  // Wi-Fi on/off, same behaviour as the old main-menu row (long-press Down does the same).
+  static void toggleWifiFromMenu_() {
+    if (WebServerManager::isRunning()) {
+      WebServerManager::stop();
+      WiFiManager::disable();
+      s_wsPending = false;      // cancel any pending start
+      UI::toastModal("WiFi off", 1200, 1);
+      deferUiFor(1200);
+      drawWifiMenu_();
+      return;
+    }
+
+    if (!WebServerManager::canStart()) {
+      UI::toastModal("Busy/logging", 1200, 1);
+      deferUiFor(1200);
+      drawWifiMenu_();
+      return;
+    }
+
+    s_wsPending    = true;
+    s_wsDeadlineMs = millis() + 20000;   // 20s budget max
+    UI::toastModal("WiFi connecting", 1200, 1);
+    deferUiFor(1200);
+    drawWifiMenu_();
+
+    // Kick Wi-Fi once and let loop() finish the start later.
+    WiFiManager::enable();
+    WiFiManager::connectNow();
+    WiFiManager::noteUserActivity();
   }
 
   static void toggleUploadModeFromMenu_() {
     if (UploadModeManager::isActive()) {
       UploadModeManager::exit();
+      UI::toastModal("Upload mode OFF", 1200, 1);
       deferUiFor(1200);
-      drawUploadStatus_();
+      drawWifiMenu_();
       return;
     }
 
     if (!UploadModeManager::enter()) {
+      UI::toastModal("Stop logging first", 1500, 1);
       deferUiFor(1500);
-      drawUploadStatus_();
+      drawWifiMenu_();
       return;
     }
 
+    UI::toastModal("Upload mode ON", 1500, 1);
     deferUiFor(1500);
-    drawUploadStatus_();
+    drawWifiMenu_();
   }
 
   static void redraw_() {
@@ -1382,7 +1371,7 @@ namespace {
       case State::RatePicker:   drawRatePicker_();   break;
       case State::LogFormatPicker: drawLogFormatPicker_(); break;
       case State::WiFiModePicker: drawWiFiModePicker_(); break;
-      case State::UploadStatus: drawUploadStatus_(); break;
+      case State::WifiMenu: drawWifiMenu_(); break;
       case State::CalibSensors: drawCalibSensors_(); break;
       case State::CalibDetail:  drawCalibDetail_();  break;
       case State::BikeSensors:  drawBikeSensors_();  break;
@@ -1436,8 +1425,12 @@ namespace {
         applyWiFiMode_();
         return true;
 
-      case State::UploadStatus:
-        toggleUploadModeFromMenu_();
+      case State::WifiMenu:
+        s_swallowEnterRelease = true;
+        guardEnterRight();
+        if (s_wifiSel == 0)      toggleWifiFromMenu_();
+        else if (s_wifiSel == 1) enterWiFiModePicker_();
+        else                     toggleUploadModeFromMenu_();
         return true;
 
       case State::CalibSensors:
@@ -1887,7 +1880,7 @@ namespace {
   static void drawWiFiModePicker_() {
     if ((long)(s_deferUiUntilMs - millis()) > 0) return;
     UI::clear(UI::TARGET_OLED);
-    drawHeader_("WiFi Mode");
+    drawHeader_("WiFi mode");
 
     const WiFiMode active = ConfigManager::get().wifiMode;
 
@@ -1908,6 +1901,9 @@ namespace {
       y += 10;
     }
 
+    UI::oledText(0, 42, "Station joins network");
+    UI::oledText(0, 52, "AP creates network");
+
     DisplayManager::present();
   }
 
@@ -1926,7 +1922,7 @@ namespace {
 
   static void applyWiFiMode_() {
     if (LoggingManager::isRunning()) {
-      UI::toastModal("Stop log", 2000, 1);
+      UI::toastModal("Stop logging", 2000, 1);
       deferUiFor(2000);
       return;
     }
@@ -1952,8 +1948,8 @@ namespace {
 
     UI::toastModal(String("Mode: ") + ConfigManager::wifiModeLabel(mode), 2000, 1);
     deferUiFor(2000);
-    s_state = State::Settings;
-    drawSettings_();
+    s_state = State::WifiMenu;
+    drawWifiMenu_();
   }
 
   static void requestSleepImpl_() {
@@ -2281,8 +2277,8 @@ void MenuSystem::onNav(Dir d, ButtonEvent ev) {
 
     case State::WiFiModePicker: {
       if (d == Dir::Left && (ev == BUTTON_PRESSED || ev == BUTTON_RELEASED)) {
-        s_state = State::Settings;
-        drawSettings_();
+        s_state = State::WifiMenu;
+        drawWifiMenu_();
         return;
       }
 
@@ -2307,11 +2303,24 @@ void MenuSystem::onNav(Dir d, ButtonEvent ev) {
       break;
     }
 
-    case State::UploadStatus: {
+    case State::WifiMenu: {
       if (d == Dir::Left && (ev == BUTTON_PRESSED || ev == BUTTON_RELEASED)) {
         s_state = State::Main;
         drawMain_();
         return;
+      }
+
+      if (ev == BUTTON_PRESSED) {
+        if (d == Dir::Up) {
+          s_wifiSel = (uint8_t)((s_wifiSel + 2) % 3);
+          drawWifiMenu_();
+          return;
+        }
+        if (d == Dir::Down) {
+          s_wifiSel = (uint8_t)((s_wifiSel + 1) % 3);
+          drawWifiMenu_();
+          return;
+        }
       }
 
       if ((d == Dir::Enter || d == Dir::Right) && ev == BUTTON_PRESSED && millis() >= s_enterGuardUntilMs) {
@@ -2543,6 +2552,15 @@ void MenuSystem::loop() {
     if ((int32_t)(millis() - s_nextCalRedrawMs) >= 0) {
       s_nextCalRedrawMs = millis() + 250;
       drawCalibDetail_();
+    }
+  }
+
+  // WiFi & transfer shows the network name and IP: refresh about once a second.
+  if (s_state == State::WifiMenu) {
+    static uint32_t s_nextWifiRedrawMs = 0;
+    if ((int32_t)(millis() - s_nextWifiRedrawMs) >= 0) {
+      s_nextWifiRedrawMs = millis() + 1000;
+      drawWifiMenu_();
     }
   }
 
