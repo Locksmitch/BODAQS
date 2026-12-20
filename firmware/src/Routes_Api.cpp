@@ -61,6 +61,15 @@ static bool beginTransferRequest_(WebServer& srv) {
   return false;
 }
 
+// For the read-only session list: refuse while logging, but do not set the
+// lock. The importer polls this every few seconds, which would otherwise keep
+// the lock (and the settings lock-out) on for as long as the importer runs.
+static bool transferAvailable_(WebServer& srv) {
+  if (UploadModeManager::canEnter()) return true;
+  sendError_(srv, 409, "logging_active", "File transfer is not available while logging is active.");
+  return false;
+}
+
 static void addEnvelope_(JsonDocument& doc, const char* schema) {
   doc["schema"] = schema;
   doc["api_version"] = 1;
@@ -116,7 +125,9 @@ static void handleStatus_(WebServer& srv) {
   JsonDocument doc;
   addEnvelope_(doc, "bodaqs.logger.status");
   addLoggerIdentity_(doc);
-  doc["upload_mode"] = UploadModeManager::isActive();
+  // The importer only lists files when this is true. Transfers need no switch
+  // any more, so it means "the logger can serve transfers" (not recording).
+  doc["upload_mode"] = UploadModeManager::canEnter();
   doc["logging_active"] = LoggingManager::isRunning();
   doc["storage_available"] = scanSummary.storageAvailable;
   doc["storage_directory_opened"] = scanSummary.directoryOpened;
@@ -170,7 +181,7 @@ static void handleStatus_(WebServer& srv) {
 }
 
 static void handleSessions_(WebServer& srv) {
-  if (!beginTransferRequest_(srv)) return;
+  if (!transferAvailable_(srv)) return;
 
   if (SD_MMC.cardType() == CARD_NONE) {
     sendError_(srv, 503, "storage_unavailable", "SD storage is not available.");

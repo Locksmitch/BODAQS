@@ -67,7 +67,8 @@ void UploadModeManager::exit(bool quiet) {
 void UploadModeManager::tick() {
   if (!s_lock.active()) return;
   if (s_lock.expired(millis()) || !WebServerManager::isRunning()) {
-    exit();
+    // Quiet while recording: do not overwrite the "Logging" status text.
+    exit(loggingActive_());
   }
 }
 

@@ -145,7 +145,7 @@ static void startMdns_() {
   MDNS.addServiceTxt("bodaqs-logger", "tcp", "logger_id", loggerId.c_str());
   MDNS.addServiceTxt("bodaqs-logger", "tcp", "display_name", ConfigManager::get().loggerName);
   MDNS.addServiceTxt("bodaqs-logger", "tcp", "wifi_mode", ConfigManager::wifiModeKey(ConfigManager::get().wifiMode));
-  MDNS.addServiceTxt("bodaqs-logger", "tcp", "upload_mode", UploadModeManager::isActive() ? "true" : "false");
+  MDNS.addServiceTxt("bodaqs-logger", "tcp", "upload_mode", UploadModeManager::canEnter() ? "true" : "false");
   MDNS.addServiceTxt("bodaqs-logger", "tcp", "hostname", host.c_str());
   s_mdnsActive = true;
   WIFI_LOGI("mDNS started host='%s.local' service='_bodaqs-logger._tcp'\n", host.c_str());
