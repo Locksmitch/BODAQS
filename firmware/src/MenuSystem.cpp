@@ -1313,7 +1313,9 @@ namespace {
 
   // Wi-Fi on/off, same behaviour as the old main-menu row (long-press Down does the same).
   static void toggleWifiFromMenu_() {
-    if (WebServerManager::isRunning()) {
+    // Pressing the row while it says STARTING (or after a timeout, while Wi-Fi is still
+    // retrying) switches Wi-Fi off, instead of restarting the connection.
+    if (WebServerManager::isRunning() || s_wsPending || WiFiManager::isEnabled()) {
       WebServerManager::stop();
       WiFiManager::disable();
       s_wsPending = false;      // cancel any pending start
@@ -1940,7 +1942,7 @@ namespace {
       WiFiManager::enable();
       WiFiManager::connectNow();
       WiFiManager::noteUserActivity();
-      s_wsPending = serverWasRunning;
+      s_wsPending = serverWasRunning || s_wsPending;   // keep a start that was still pending
       if (s_wsPending) {
         s_wsDeadlineMs = millis() + 20000;
       }
