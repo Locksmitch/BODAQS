@@ -42,6 +42,7 @@ int runBdqV2WriterTests();
 int runRateTests();
 int runConfigLineTests();
 int runMenuNumberTests();
+int runTransferLockTests();
 int runBoardProfileTests();
 int runAdcReadyWaitTests();
 int runStringPotWrapTests();
@@ -340,6 +341,9 @@ int main() {
 
     printf("\nRunning menu number tests...\n\n");
     tests_failed += runMenuNumberTests();
+
+    printf("\nRunning transfer lock tests...\n\n");
+    tests_failed += runTransferLockTests();
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
     return tests_failed > 0 ? 1 : 0;

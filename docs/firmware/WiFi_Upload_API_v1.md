@@ -12,7 +12,7 @@ open an HTTP connection, the transfer contract is identical.
 
 ## Goals
 
-- require explicit upload mode before sessions can be transferred
+- refuse transfers while the logger is recording (upload mode is automatic)
 - prevent session import while the logger is still collecting data
 - identify loggers by the configured logger ID string
 - identify sessions by `logger_id + session_stem`
@@ -83,35 +83,29 @@ persist.
 
 ## Upload Mode
 
-The API is gated by explicit upload mode.
+Upload mode is automatic. There is no switch on the logger or on the web
+page, so it cannot be left on by mistake.
 
-When upload mode is inactive:
+- While the logger is recording, the web/API server is not running, and the
+  session list/download/delete endpoints answer `409 logging_active` if they
+  are reached.
+- When the logger is not recording, those endpoints work without any prior
+  request. `GET /api/v1/status` reports `"upload_mode": true` to mean "the
+  logger can serve transfers now" (it is not a lock state).
+- The archive, data, acknowledge and delete requests set an internal transfer
+  lock, and each further request keeps it alive. The lock ends 60 s after the
+  last request, when the web server stops, or when a recording starts. The
+  session list request does not set the lock.
+- Starting a recording is never refused because of the lock: recording wins.
+- While the lock is set, the web settings pages and the generic file browser's
+  manual SD-card mutation routes are refused.
 
-- the logger may record sessions normally
-- session list/download/delete endpoints return `409`
-- discovery and status endpoints may still respond if the web server is active
+`POST /api/v1/upload-mode/enter` and `/exit` are kept for older clients.
+`enter` sets the lock like any transfer request and `exit` clears it; neither
+is needed. The `/upload-mode/enter` and `/upload-mode/exit` web page routes
+were removed.
 
-When upload mode is active:
-
-- logging cannot start
-- any active log must already be closed
-- the web/API server may serve completed sessions
-- session list/download endpoints expose only complete importable sessions
-
-The user enters upload mode explicitly from the logger UI, button/menu action,
-or web UI. The desktop import agent does not automatically force the logger
-into upload mode as part of normal discovery.
-
-The built-in HTML file browser exposes human-facing upload mode controls at
-`/files`:
-
-- `POST /upload-mode/enter`
-- `POST /upload-mode/exit`
-
-These are browser convenience routes that redirect back to `/files`. Machine
-clients should use the JSON API routes under `/api/v1/upload-mode/*`.
-
-While logging or upload mode is active, the generic file browser disables and
+While logging or a transfer lock is active, the generic file browser disables and
 rejects manual SD-card mutation routes such as upload, mkdir, rmdir, and
 delete. Downloads remain available, and upload-session cleanup should go
 through `POST /api/v1/session/delete` after acknowledgement.
@@ -175,8 +169,8 @@ Errors should use JSON where possible:
 {
   "schema": "bodaqs.logger.error",
   "api_version": 1,
-  "error": "upload_mode_required",
-  "message": "Upload mode is required for this endpoint."
+  "error": "logging_active",
+  "message": "File transfer is not available while logging is active."
 }
 ```
 
@@ -257,7 +251,7 @@ at `http://<hostname>.local/` in both station and access-point mode.
 
 Requests upload mode.
 
-This endpoint is optional for v1 if upload mode is controlled only on-device.
+This endpoint is optional: transfers need no prior request.
 If implemented, it must not silently interrupt an active logging session.
 
 Success response:
@@ -296,7 +290,7 @@ Success response:
 
 Lists completed sessions.
 
-Requires upload mode.
+Not available while the logger is recording.
 
 A session is importable only when:
 
@@ -349,7 +343,7 @@ Example response:
 
 Downloads the session archive.
 
-Requires upload mode.
+Not available while the logger is recording.
 
 CSV ZIP sessions only. For compact binary `.bdq` sessions, use
 `GET /api/v1/session/data?id=<session_id>`.
@@ -365,7 +359,7 @@ Content-Disposition: attachment; filename="<session_id>.zip"
 
 Downloads a loose compact binary `.bdq` session.
 
-Requires upload mode.
+Not available while the logger is recording.
 
 Response:
 
@@ -382,7 +376,7 @@ local import inbox/staging area.
 
 Acknowledges that the PC has successfully imported a session.
 
-Requires upload mode.
+Not available while the logger is recording.
 
 Request JSON:
 
@@ -403,7 +397,7 @@ the logger can report which sessions have already been handled.
 
 Deletes or archives a completed session on the logger.
 
-Requires upload mode.
+Not available while the logger is recording.
 
 Default policy:
 
@@ -469,7 +463,7 @@ The import agent should use this sequence:
 2. Call `GET /api/v1/device`.
 3. Match/store `logger_id`.
 4. Call `GET /api/v1/status`.
-5. If `upload_mode` is false, report "Upload mode required".
+5. If `upload_mode` is false (the logger is recording), report that the logger is busy and try again later.
 6. Call `GET /api/v1/sessions`.
 7. Skip sessions already imported locally.
 8. Download each new archive to `.part`.

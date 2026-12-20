@@ -347,12 +347,10 @@ bool LoggingManager::start() {
   TRACE("enter start()");
   const uint32_t startT0 = millis();
 
-  if (UploadModeManager::isActive()) {
-    UI::toast("Upload mode", 1500, 2);
-    UI::status("Upload mode");
-    LOGGING_LOGW("start refused: upload mode active\n");
-    return false;
-  }
+  // An active file-transfer lock no longer refuses a recording: recording wins.
+  // Below, the web server is stopped and Wi-Fi suspended, and the lock clears
+  // itself when the server stops (UploadModeManager::tick). Requests are served
+  // one at a time on this thread, so a transfer is never cut mid-file.
 
   if (!PowerManager::canStartLogging()) {
     UI::toast("Batt Low", 1500, 2);

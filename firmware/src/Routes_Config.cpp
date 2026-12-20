@@ -83,7 +83,7 @@ static bool configEditLocked_(String* reason = nullptr) {
     return true;
   }
   if (UploadModeManager::isActive()) {
-    if (reason) *reason = F("upload mode is active");
+    if (reason) *reason = F("a file transfer is in progress");
     return true;
   }
   return false;
@@ -817,7 +817,7 @@ void registerConfigRoutes(WebServer& srv) {
       html += F("<p style='background:#fff3cd;border:1px solid #ffe08a;padding:8px;border-radius:6px'>"
                 "Editing is disabled while ");
       html += htmlEscape(lockedReason);
-      html += F(". Exit upload mode or stop logging to make changes.</p>");
+      html += F(". Try again once the transfer finishes or logging stops.</p>");
     }
 
     // Status banner
@@ -1102,7 +1102,7 @@ void registerConfigRoutes(WebServer& srv) {
       html += F("<p style='background:#fff3cd;border:1px solid #ffe08a;padding:8px;border-radius:6px'>"
                 "Editing is disabled while ");
       html += htmlEscape(lockedReason);
-      html += F(". Exit upload mode or stop logging to make changes.</p>");
+      html += F(". Try again once the transfer finishes or logging stops.</p>");
     }
 
     html += F("<h2>Sensors</h2>");
@@ -1197,7 +1197,7 @@ void registerConfigRoutes(WebServer& srv) {
       html += F("<p style='background:#fff3cd;border:1px solid #ffe08a;padding:8px;border-radius:6px'>"
                 "Editing is disabled while ");
       html += htmlEscape(lockedReason);
-      html += F(". Exit upload mode or stop logging to make changes.</p>");
+      html += F(". Try again once the transfer finishes or logging stops.</p>");
     }
 
     html += F("<p><a href='/config/sensors'>Back to sensors</a></p>");

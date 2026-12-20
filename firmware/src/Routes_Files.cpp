@@ -53,7 +53,7 @@ static bool manualFileMutationBlocked_(String* reason = nullptr) {
     return true;
   }
   if (UploadModeManager::isActive()) {
-    if (reason) *reason = F("upload mode is active");
+    if (reason) *reason = F("a file transfer is in progress");
     return true;
   }
   return false;
@@ -347,8 +347,8 @@ static void appendUploadModePanel_(String& html) {
   const bool logging = LoggingManager::isRunning();
 
   html += F("<fieldset><legend>Logger upload</legend>");
-  html += F("<p><b>Upload mode:</b> ");
-  html += uploadMode ? F("active") : F("inactive");
+  html += F("<p><b>File transfer:</b> ");
+  html += uploadMode ? F("in progress") : F("idle");
   if (logging) {
     html += F(" <span style='color:#b60'>(logging active)</span>");
   }
@@ -379,60 +379,11 @@ static void appendUploadModePanel_(String& html) {
   }
   html += F("</p>");
 
-  if (uploadMode) {
-    html += F("<form method='POST' action='/upload-mode/exit'"
-              " hx-post='/upload-mode/exit' hx-target='this' hx-swap='outerHTML' hx-sync='this:replace'>"
-              "<button type='submit'>Exit upload mode</button></form>");
-  } else {
-    html += F("<form method='POST' action='/upload-mode/enter'"
-              " hx-post='/upload-mode/enter' hx-target='this' hx-swap='outerHTML' hx-sync='this:replace'>"
-              "<button type='submit'");
-    if (logging) {
-      html += F(" disabled title='Stop logging before entering upload mode'");
-    }
-    html += F(">Enter upload mode</button></form>");
-  }
-
   html += F("</fieldset>");
 }
 
 void registerFileRoutes(WebServer& srv) {
   WebServer* S = &srv;
-
-  S->on("/upload-mode/enter", HTTP_POST, [S](){
-    auto& srv = *S;
-    noteHttpActivity_();
-
-    if (!UploadModeManager::enter()) {
-      srv.send(409, F("text/plain"), F("Cannot enter upload mode while logging is active."));
-      return;
-    }
-
-    if (isHtmxRequest(srv)) {
-      srv.sendHeader(F("HX-Redirect"), F("/files"));
-      HttpFileSender::sendText(srv, 200, F("text/html"),
-        F("<div class='alert-ok'>Upload mode active.</div>"), F("no-store"));
-      return;
-    }
-
-    redirectToFiles_(srv);
-  });
-
-  S->on("/upload-mode/exit", HTTP_POST, [S](){
-    auto& srv = *S;
-    noteHttpActivity_();
-
-    UploadModeManager::exit();
-
-    if (isHtmxRequest(srv)) {
-      srv.sendHeader(F("HX-Redirect"), F("/files"));
-      HttpFileSender::sendText(srv, 200, F("text/html"),
-        F("<div class='alert-ok'>Upload mode exited.</div>"), F("no-store"));
-      return;
-    }
-
-    redirectToFiles_(srv);
-  });
 
   // ---------- GET /files?path=/dir/ ----------
   S->on("/files", HTTP_GET, [S](){

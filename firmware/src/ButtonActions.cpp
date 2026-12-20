@@ -403,9 +403,9 @@ void ButtonActions::onWebServerToggle(ButtonEvent event) {
 }
 
 void ButtonActions::onUploadModeToggle(ButtonEvent event) {
-  if (event != BUTTON_CLICK && event != BUTTON_DOUBLE_CLICK && event != BUTTON_HELD) return;
-
-  UploadModeManager::toggle();
+  // Upload mode is automatic now and has no user switch. The binding name is
+  // still accepted so older loggercfg.txt files load; it does nothing.
+  (void)event;
 }
 
 

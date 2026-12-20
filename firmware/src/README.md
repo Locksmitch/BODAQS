@@ -316,22 +316,25 @@ desktop import agent.
 
 **Interlocks**
 - Will **refuse to start** while the web server is running (see `ButtonActions`).
-- Will **refuse to start** while upload mode is active.
+- Is **not** blocked by a file transfer: recording wins. The web server is stopped and Wi-Fi suspended when logging starts, and the transfer lock then clears itself.
 
 ---
 
 ## `UploadModeManager`
 
-**Purpose:** Runtime guard for Wi-Fi upload workflows.
+**Purpose:** Automatic file-transfer lock for Wi-Fi upload workflows. There is no user switch: transfer requests set it and it clears itself.
 
 **Common APIs**
-- `bool enter()` / `void exit()` / `bool toggle()`
-- `bool isActive()` / `bool canEnter()`
+- `bool noteTransfer()` — a transfer request arrived: sets or keeps alive the lock (false while logging).
+- `void tick()` — main loop: clears the lock 60 s after the last request (`TransferLock.h`) or when the web server stops.
+- `bool enter()` (legacy API route, same as `noteTransfer()`) / `void exit(bool quiet = false)`
+- `bool isActive()` (lock set) / `bool canEnter()` (not logging: transfers possible)
 
 **Interlocks**
-- Upload mode cannot be entered while logging is active.
-- Upload mode is transport-neutral; it does not automatically start Wi-Fi.
-- Logging cannot start while upload mode is active.
+- Transfer requests are refused (409 `logging_active`) while logging is active.
+- While the lock is set, settings edits and manual SD-card file changes are refused.
+- The lock is transport-neutral; it does not start Wi-Fi.
+- Starting a recording is never refused because of the lock.
 
 ---
 

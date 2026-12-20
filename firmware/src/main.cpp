@@ -462,6 +462,7 @@ void loop() {
   ButtonManager_loop();
   StorageManager_loop();       
   WebServerManager::loop();
+  UploadModeManager::tick();
   LoggingManager::loop();
   UI::loop();
   MenuSystem::loop();
