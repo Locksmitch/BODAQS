@@ -41,6 +41,7 @@ int runBdqV2WriterTests();
 // Defined in test_rates.cpp
 int runRateTests();
 int runConfigLineTests();
+int runMenuNumberTests();
 int runBoardProfileTests();
 int runAdcReadyWaitTests();
 int runStringPotWrapTests();
@@ -336,6 +337,9 @@ int main() {
 
     printf("\nRunning config line tests...\n\n");
     tests_failed += runConfigLineTests();
+
+    printf("\nRunning menu number tests...\n\n");
+    tests_failed += runMenuNumberTests();
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
     return tests_failed > 0 ? 1 : 0;
