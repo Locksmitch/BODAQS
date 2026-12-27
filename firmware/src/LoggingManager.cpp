@@ -593,6 +593,11 @@ void LoggingManager::stop(StopReason reason, const char* triggerEvent) {
   AnalogInputManager::onLoggingStop();
   SensorManager::onLoggingStop();
 
+  // The OLED can be frozen while logging when it shares a bus with an IMU. The
+  // sensors have now released the bus, so this is the earliest point at which
+  // the message can be drawn reliably, and it precedes the slow work below.
+  if (reason == StopReason::UserRequest) UI::toast("Stopping...", 10000, 2);
+
   // Existing logger rows are made durable first. The IMU driver has now
   // suspended production and completed its final FIFO drain, so one forced
   // sparse row per remaining queued sample closes the session boundary.

@@ -322,13 +322,16 @@ void ButtonActions::onToggleLogging(ButtonEvent event) {
       // prompts must survive; do not replace them with a generic failure toast.
     }
   } else {
-    UI::println("Logging stopped.", "", UI::TARGET_SERIAL, UI::LVL_INFO);
-    UI::toast("Log stop", 1500, 2);
-    UI::status("Ready");
-    UI::loop();  // Paint the stop message before queue drain / file close / metadata write.
+    // stop() shows "Stopping..." and blocks for several seconds: file close,
+    // metadata write, then the synchronous Wi-Fi scan when Wi-Fi was on.
     LoggingManager::stop(
         LoggingManager::StopReason::UserRequest,
         evName(event));
+    // A press made while stop() was busy must not start another recording.
+    ButtonManager_discardPending();
+    UI::println("Logging stopped.", "", UI::TARGET_SERIAL, UI::LVL_INFO);
+    UI::toast("Log stop", 1500, 2);
+    UI::status("Ready");
     ButtonManager_setPollingEnabled(true);   // re-enable nav polling
   }
 }

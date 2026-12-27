@@ -41,5 +41,8 @@ void ButtonManager_setPollingEnabled(bool enabled);
 void ButtonManager_setPollIntervalMs(uint32_t ms);
 void ButtonManager_setPressActivityCallback(ButtonActivityCallback cb);
 void ButtonManager_setDebounceAll(unsigned long debounceDelay);
+// Forget everything pressed since the last ButtonManager_loop(). Call after a
+// long blocking operation. A button still down is ignored until its next press.
+void ButtonManager_discardPending();
 
 #endif

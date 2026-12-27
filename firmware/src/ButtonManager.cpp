@@ -39,6 +39,9 @@ static unsigned long s_lastReleaseMs     [board::BOARD_MAX_BUTTONS] = {0};
 static uint8_t       s_clickCount        [board::BOARD_MAX_BUTTONS] = {0};
 static bool          s_singleClickPending[board::BOARD_MAX_BUTTONS] = {0};
 
+// Set when a press was discarded while still down, so its release is dropped too
+static bool          s_ignoreRelease     [board::BOARD_MAX_BUTTONS] = {0};
+
 // Forward ISR declaration
 void IRAM_ATTR handleButtonInterrupt(void* arg);
 
@@ -126,6 +129,7 @@ void ButtonManager_register(uint8_t pin, ButtonMode mode, unsigned long debounce
   s_lastReleaseMs     [buttonCount] = 0;
   s_clickCount        [buttonCount] = 0;
   s_singleClickPending[buttonCount] = false;
+  s_ignoreRelease     [buttonCount] = false;
 
 
   if (mode == BUTTON_INTERRUPT) {
@@ -173,6 +177,25 @@ ButtonEvent ButtonManager_read(uint8_t pin) {
   return BUTTON_NONE;
 }
 
+void ButtonManager_discardPending() {
+  for (int i = 0; i < buttonCount; ++i) {
+    Button &b = buttons[i];
+    portENTER_CRITICAL(&buttonMux);
+    // Resynchronise with the pin: polling may have been off, or an edge missed.
+    b.lastState       = (digitalRead(b.pin) != 0);
+    b.eventFlag       = false;
+    b.event           = BUTTON_NONE;
+    s_ignoreRelease[i] = isPressed_(b, b.lastState);
+    s_pressStartMs[i]  = 0;      // also prevents a HELD event
+    portEXIT_CRITICAL(&buttonMux);
+
+    s_heldPosted[i]         = false;
+    s_lastReleaseMs[i]      = 0;
+    s_clickCount[i]         = 0;
+    s_singleClickPending[i] = false;
+  }
+}
+
 void ButtonManager_loop() {
   // 1) Deliver events posted by ISR (interrupt-mode buttons)
   for (int i = 0; i < buttonCount; ++i) {
@@ -189,6 +212,11 @@ void ButtonManager_loop() {
       b.eventFlag = false;
     }
     portEXIT_CRITICAL(&buttonMux);
+
+    if (hasEvent && s_ignoreRelease[i]) {
+      s_ignoreRelease[i] = false;
+      if (ev == BUTTON_RELEASED) hasEvent = false;
+    }
 
     if (hasEvent) {
       unsigned long now = millis();
@@ -240,12 +268,15 @@ void ButtonManager_loop() {
             b.lastDebounceTime = nowEdge;
             b.lastState = reading;
 
+            const bool ignoreRelease = s_ignoreRelease[i];
+            s_ignoreRelease[i] = false;
+
             if (isPressed_(b, reading)) {
               s_pressStartMs[i] = nowEdge;
               s_heldPosted[i]   = false;
               if (s_pressActivityCb) s_pressActivityCb();
               if (b.callback) b.callback(BUTTON_PRESSED);
-            } else {
+            } else if (!ignoreRelease) {
               // RELEASE edge: handle click/double-click and reset hold
               handleReleaseGesture_(i, b, nowEdge);
 
