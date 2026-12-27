@@ -97,7 +97,9 @@ open the menu again from the idle screen.
   <Card title="Stopping a log" icon="stop">
     Press the configured select/enter button again to stop logging. The logger
     closes the current log file, writes final metadata where applicable, and
-    returns to normal controls.
+    returns to normal controls. The display shows `Stopping...` until this is
+    done, which can take several seconds when Wi-Fi reconnects. Button presses
+    are ignored during that time.
   </Card>
 </CardGrid>
 
